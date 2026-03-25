@@ -1,0 +1,29 @@
+# ─── Production OCR Worker ────────────────────────────────────────────────────
+FROM node:20-alpine AS base
+RUN corepack enable && corepack prepare pnpm@latest --activate
+WORKDIR /app
+
+FROM base AS deps
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* ./
+COPY services/ocr-worker/package.json ./services/ocr-worker/
+COPY packages/shared/package.json ./packages/shared/
+RUN pnpm install --frozen-lockfile --prod=false
+
+FROM base AS builder
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN pnpm --filter "@unforgettable/shared" build
+RUN pnpm --filter ocr-worker build
+
+FROM node:20-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser  --system --uid 1001 worker
+
+COPY --from=builder /app/services/ocr-worker/dist ./services/ocr-worker/dist
+COPY --from=builder /app/node_modules ./node_modules
+
+USER worker
+CMD ["node", "services/ocr-worker/dist/index.js"]
